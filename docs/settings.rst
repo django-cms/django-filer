@@ -73,6 +73,41 @@ Public storage uses the default storage's backend. This is taken from Django's `
 setting if it exists or, if not, from the ``DEFAULT_FILE_STORAGE`` setting for compatibility
 with earlier Django versions (5.0 or below).
 
+When a storage entry uses Django's default storage backend and does not
+specify ``OPTIONS``, it inherits the options from
+``STORAGES['default']['OPTIONS']``.
+
+If ``OPTIONS`` is explicitly specified in ``FILER_STORAGES``, it replaces
+the inherited options rather than merging with them. An empty dictionary
+(``'OPTIONS': {}``) explicitly disables option inheritance.
+
+Storage entries using a different backend do not inherit Django's default
+storage options. The built-in private storage defaults remain unchanged.
+
+For example, given the following Django storage configuration::
+
+    STORAGES = {
+        'default': {
+            'BACKEND': 'django.core.files.storage.FileSystemStorage',
+            'OPTIONS': {
+                'location': '/path/to/media',
+                'base_url': '/media/',
+            },
+        },
+    }
+
+The following configuration inherits Django's default storage options for
+public files, but not for public thumbnails::
+
+    FILER_STORAGES = {
+        'public': {
+            'main': {},
+            'thumbnails': {
+                'OPTIONS': {},
+            },
+        },
+    }
+
 ``UPLOAD_TO`` is the function to generate the path relative to the storage root. The
 default generates a random path like ``1d/a5/1da50fee-5003-46a1-a191-b547125053a8/filename.jpg``. This
 will be applied whenever a file is uploaded or moved between public (without permission checks) and

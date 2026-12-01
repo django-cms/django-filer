@@ -62,8 +62,11 @@ FILER_FILE_MODELS = getattr(
     settings, 'FILER_FILE_MODELS',
     (FILER_IMAGE_MODEL, 'filer.File'))
 
+DEFAULT_FILE_STORAGE_OPTIONS = {}
+
 if hasattr(settings, "STORAGES") and 'default' in settings.STORAGES:
     DEFAULT_FILE_STORAGE = settings.STORAGES['default'].get('BACKEND', 'django.core.files.storage.FileSystemStorage')
+    DEFAULT_FILE_STORAGE_OPTIONS = settings.STORAGES['default'].get('OPTIONS', {})
 else:
     DEFAULT_FILE_STORAGE = getattr(settings, 'DEFAULT_FILE_STORAGE', 'django.core.files.storage.FileSystemStorage')
 
@@ -193,9 +196,22 @@ FILER_STORAGES.rec_update(user_filer_storages)
 
 
 def update_storage_settings(user_settings, defaults, s, t):
-    if not user_settings[s][t]['ENGINE']:
+    configured_entry = user_filer_storages.get(s, {}).get(t, {})
+    inherits_engine = not user_settings[s][t]['ENGINE']
+
+    if inherits_engine:
         user_settings[s][t]['ENGINE'] = defaults[s][t]['ENGINE']
-        user_settings[s][t]['OPTIONS'] = defaults[s][t]['OPTIONS']
+
+    if 'OPTIONS' in configured_entry:
+        options = configured_entry['OPTIONS']
+    elif user_settings[s][t]['ENGINE'] == DEFAULT_FILE_STORAGE:
+        options = DEFAULT_FILE_STORAGE_OPTIONS
+    elif inherits_engine:
+        options = defaults[s][t]['OPTIONS']
+    else:
+        options = {}
+
+    user_settings[s][t]['OPTIONS'] = options.copy()
     if t == 'main':
         if 'UPLOAD_TO' not in user_settings[s][t]:
             user_settings[s][t]['UPLOAD_TO'] = defaults[s][t]['UPLOAD_TO']
