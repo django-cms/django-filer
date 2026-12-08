@@ -103,6 +103,30 @@ class FolderAdmin(PrimitivePermissionAwareModelAdmin):
     order_by_file_fields = ['_file_size', 'original_filename', 'name', 'owner',
                             'uploaded_at', 'modified_at']
 
+    def get_search_results(self, request, queryset, search_term):
+        # Feeds Django's autocomplete view. That view accepts any foreign key
+        # to Folder as its source and only checks the model-level view
+        # permission, so the results have to be scoped to readable folders here.
+        queryset, may_have_duplicates = super().get_search_results(request, queryset, search_term)
+        perms = FolderPermission.objects.get_read_id_list(request.user)
+        if perms != 'All':
+            readable = self.model._default_manager.filter(
+                models.Q(id__in=perms) | models.Q(owner=request.user)
+            ).order_by()
+            children = {}
+            for pk, parent_id in readable.values_list('pk', 'parent_id'):
+                children.setdefault(parent_id, []).append(pk)
+            # Results are labelled with Folder.__str__, the full path: only
+            # keep folders reachable from the root through readable folders.
+            disclosable = set()
+            pending = children.pop(None, [])
+            while pending:
+                pk = pending.pop()
+                disclosable.add(pk)
+                pending.extend(children.pop(pk, ()))
+            queryset = queryset.filter(pk__in=disclosable)
+        return queryset, may_have_duplicates
+
     def get_form(self, request, obj=None, **kwargs):
         """
         Returns a Form class for use in the admin add view. This is used by
