@@ -691,6 +691,53 @@ class AdminReadPermissionsTestCase(TestCase):
                         self.assertEqual(cl.result_count, 0)
                         self.assertEqual(cl.full_result_count, 2)
 
+    def _autocomplete_folders(self, model_name, field_name, term=''):
+        response = self.client.get(reverse('admin:autocomplete'), {
+            'app_label': 'filer', 'model_name': model_name, 'field_name': field_name, 'term': term,
+        })
+        self.assertEqual(response.status_code, 200)
+        return {int(result['id']): result['text'] for result in response.json()['results']}
+
+    def test_folder_autocomplete_hides_unreadable_folders(self):
+        # Any foreign key to Folder is a valid autocomplete source for Django.
+        Folder.objects.create(name='secret-child', parent=self.secret_folder, owner=self.owner)
+        child = Folder.objects.create(name='readable-child', parent=self.readable_folder, owner=self.owner)
+        owned = Folder.objects.create(name='owned', owner=self.staff)
+        self.staff.user_permissions.add(Permission.objects.get(codename='view_folder'))
+        expected = {
+            self.readable_folder.pk: '/readable',
+            child.pk: '/readable/readable-child',
+            owned.pk: '/owned',
+        }
+        with SettingsOverride(filer_settings, FILER_ENABLE_PERMISSIONS=True):
+            self.client.force_login(self.staff)
+            for source in (('folderpermission', 'folder'), ('file', 'folder'), ('folder', 'parent')):
+                with self.subTest(source=source):
+                    self.assertEqual(self._autocomplete_folders(*source), expected)
+                    self.assertEqual(self._autocomplete_folders(*source, term='secret'), {})
+
+    def test_folder_autocomplete_hides_paths_through_unreadable_folders(self):
+        # The result label is the full path, which names every ancestor.
+        nested = Folder.objects.create(name='nested', parent=self.secret_folder, owner=self.staff)
+        FolderPermission.objects.create(
+            folder=nested, user=self.staff, type=FolderPermission.ALL, can_read=FolderPermission.ALLOW)
+        with SettingsOverride(filer_settings, FILER_ENABLE_PERMISSIONS=True):
+            self.client.force_login(self.staff)
+            self.assertEqual(
+                self._autocomplete_folders('folderpermission', 'folder'),
+                {self.readable_folder.pk: '/readable'},
+            )
+
+    def test_folder_autocomplete_unrestricted_without_folder_permissions(self):
+        everything = {self.secret_folder.pk: '/secret', self.readable_folder.pk: '/readable'}
+        with SettingsOverride(filer_settings, FILER_ENABLE_PERMISSIONS=True):
+            self.client.force_login(self.owner)
+            self.assertEqual(self._autocomplete_folders('folderpermission', 'folder'), everything)
+        with SettingsOverride(filer_settings, FILER_ENABLE_PERMISSIONS=False):
+            cache.clear()
+            self.client.force_login(self.staff)
+            self.assertEqual(self._autocomplete_folders('folderpermission', 'folder'), everything)
+
     def test_changelist_allows_owned_files_and_readable_descendants(self):
         child = Folder.objects.create(name='readable-child', parent=self.readable_folder, owner=self.owner)
         child_file = self._create_image(child)
