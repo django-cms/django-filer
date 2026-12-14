@@ -168,6 +168,25 @@ stroke="#004400"/>
         ):
             sanitize_svg("test_file.svg", file_obj, self.superuser, "image/svg+xml")
 
+    def test_svg_sanitizer_keeps_embedded_raster_images(self):
+        svg = (
+            b'<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">'
+            b'<image id="a" xlink:href="data:image/png;base64,iVBORw0KGgo="/>'
+            b'<image id="b" href="data:image/jpeg;base64,/9j/"/>'
+            b'<image id="c" href="data:image/svg+xml;base64,PHN2Zz48L3N2Zz4="/>'
+            b'<image id="d" href="data:text/html;base64,PGI+"/>'
+            b'</svg>'
+        )
+        file_obj = io.BytesIO(svg)
+
+        sanitize_svg("test_file.svg", file_obj, self.superuser, "image/svg+xml")
+
+        content = file_obj.getvalue().decode("utf-8")
+        self.assertIn("data:image/png;base64,iVBORw0KGgo=", content)
+        self.assertIn("data:image/jpeg;base64,/9j/", content)
+        self.assertNotIn("data:image/svg+xml", content)
+        self.assertNotIn("data:text/html", content)
+
     def test_svg_sanitizer(self):
         for attack, disallowed in [
             ("""<a href="javascript: alert('ing');">test</a>""", "javascript:"),

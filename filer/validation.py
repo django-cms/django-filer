@@ -87,12 +87,18 @@ def validate_svg(file_name: str, file: typing.IO, owner: User, mime_type: str) -
         )
 
 
+# Raster formats that may stay embedded in an SVG as ``data:`` URLs (Figma and
+# other design tools export bitmaps this way). py-svg-hush drops every ``data:``
+# URL that is not listed here, so nested SVG and HTML documents stay removed.
+SVG_KEEP_DATA_URL_MIME_TYPES = {"image": ["png", "jpeg", "gif", "webp"]}
+
+
 def sanitize_svg(file_name: str, file: typing.IO, owner: User, mime_type: str) -> None:
     from py_svg_hush import filter_svg
 
     content = file.read()
     try:
-        sanitized = filter_svg(content)
+        sanitized = filter_svg(content, keep_data_url_mime_types=SVG_KEEP_DATA_URL_MIME_TYPES)
     except ValueError:
         sanitized = None
 

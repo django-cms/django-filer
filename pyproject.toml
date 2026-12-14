@@ -19,7 +19,7 @@ dependencies = [
     "django>=3.2",
     "django-polymorphic<5.0",
     "easy-thumbnails",
-    "py-svg-hush",
+    "py-svg-hush>=0.2",
 ]
 classifiers = [
     "Development Status :: 5 - Production/Stable",
