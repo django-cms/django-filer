@@ -129,7 +129,8 @@ every upload by default.
     The sanitized SVG is not byte-identical to the uploaded file: comments,
     scripts, event handlers, external references and other potentially
     dangerous constructs are stripped. The visual appearance of the
-    graphic is preserved.
+    graphic is preserved. Embedded PNG, JPEG, GIF and WebP images
+    (``data:`` URLs) are kept; every other ``data:`` URL is removed.
 
 If ``py-svg-hush`` cannot parse the file (for example because it is not a
 valid SVG), the upload is rejected with a ``FileValidationError``.
