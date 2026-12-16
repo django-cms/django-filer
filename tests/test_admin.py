@@ -15,6 +15,7 @@ from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
 from django.contrib.messages import ERROR, get_messages
 from django.core.cache import cache
+from django.core.exceptions import PermissionDenied
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.forms.models import model_to_dict as model_to_dict_django
 from django.http import HttpRequest, HttpResponseForbidden
@@ -1703,6 +1704,68 @@ class FolderChangeViewParentTests(TestCase):
         self.assertContains(response, 'Folder with this name already exists.')
         self.folder.refresh_from_db()
         self.assertEqual(self.folder.name, 'mine')
+
+
+class FolderAdminSaveFormParentTests(TestCase):
+    """
+    ``FolderAdmin.save_form`` places a new folder below ``parent_id`` only if the user may add children there.
+
+    The admin add view itself is disabled (``has_add_permission`` is always false), so ``save_form`` is
+    called directly.
+    """
+
+    def setUp(self):
+        self.user = User.objects.create_user(username='joe', password='x', is_staff=True)
+        self.user.user_permissions.add(*Permission.objects.filter(content_type__app_label='filer'))
+        other = User.objects.create_user(username='other', password='x')
+        self.folder = Folder.objects.create(name='mine', owner=self.user)
+        self.secret = Folder.objects.create(name='secret', owner=other)
+        clear_folder_permission_cache(self.user)
+        self.addCleanup(clear_folder_permission_cache, self.user)
+        self.folder_admin = FolderAdmin(Folder, admin.site)
+
+    def _save_form(self, parent_id, in_query):
+        url = reverse('admin:filer_folder_add')
+        data = {'name': 'new'}
+        if in_query:
+            url += '?parent_id=%s' % parent_id
+        else:
+            data['parent_id'] = parent_id
+        request = RequestFactory().post(url, data)
+        request.user = self.user
+        form = self.folder_admin.get_form(request)(request.POST)
+        self.assertTrue(form.is_valid())
+        with SettingsOverride(filer_settings, FILER_ENABLE_PERMISSIONS=True):
+            return self.folder_admin.save_form(request, form, change=False)
+
+    def test_add_view_is_forbidden(self):
+        self.client.login(username='joe', password='x')
+        response = self.client.post(
+            reverse('admin:filer_folder_add'), {'name': 'new', 'parent_id': self.folder.pk}
+        )
+        self.assertEqual(response.status_code, 403)
+        self.assertFalse(Folder.objects.filter(name='new').exists())
+
+    def test_parent_id_places_new_folder(self):
+        for in_query in (True, False):
+            with self.subTest(in_query=in_query):
+                folder = self._save_form(self.folder.pk, in_query)
+                self.assertIsNone(folder.pk)
+                self.assertEqual(folder.parent, self.folder)
+
+    def test_parent_without_add_children_permission_is_rejected(self):
+        for in_query in (True, False):
+            with self.subTest(in_query=in_query):
+                with self.assertRaises(PermissionDenied):
+                    self._save_form(self.secret.pk, in_query)
+
+    def test_invalid_parent_id_is_rejected(self):
+        missing = Folder.objects.order_by('-pk').first().pk + 1
+        for parent_id in (missing, 'abc'):
+            for in_query in (True, False):
+                with self.subTest(parent_id=parent_id, in_query=in_query):
+                    with self.assertRaises(PermissionDenied):
+                        self._save_form(parent_id, in_query)
 
 
 class PermissionAdminTest(TestCase):
