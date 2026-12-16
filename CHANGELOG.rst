@@ -10,6 +10,17 @@ unreleased
   failed moves roll back file updates. Enforce unique root names on databases
   supporting partial unique indexes (see the upgrade notes).
 
+* fix: The resize action overwrites images in place but only checked read
+  permission. With ``FILER_ENABLE_PERMISSIONS`` it now requires edit permission
+  on every image it would overwrite, whether selected directly or contained in a
+  selected folder. Read permission still suffices for folders and non-image
+  files, which the action leaves untouched.
+
+* fix: The admin's folder autocomplete listed the names and paths of all folders
+  to any staff user with the folder view or change permission. With
+  ``FILER_ENABLE_PERMISSIONS`` it now only offers folders the user can read and
+  whose parent folders are all readable, too (reported by Jeongwoong Yoon).
+
 * Compatibility: ``FolderAdmin._list_all_destination_folders`` continues to
   accept lists as well as querysets. Its private recursive helper now takes
   ``(request, current_folder, children, folders, allow_self, level)``;

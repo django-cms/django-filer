@@ -103,6 +103,30 @@ class FolderAdmin(PrimitivePermissionAwareModelAdmin):
     order_by_file_fields = ['_file_size', 'original_filename', 'name', 'owner',
                             'uploaded_at', 'modified_at']
 
+    def get_search_results(self, request, queryset, search_term):
+        # Feeds Django's autocomplete view. That view accepts any foreign key
+        # to Folder as its source and only checks the model-level view
+        # permission, so the results have to be scoped to readable folders here.
+        queryset, may_have_duplicates = super().get_search_results(request, queryset, search_term)
+        perms = FolderPermission.objects.get_read_id_list(request.user)
+        if perms != 'All':
+            readable = self.model._default_manager.filter(
+                models.Q(id__in=perms) | models.Q(owner=request.user)
+            ).order_by()
+            children = {}
+            for pk, parent_id in readable.values_list('pk', 'parent_id'):
+                children.setdefault(parent_id, []).append(pk)
+            # Results are labelled with Folder.__str__, the full path: only
+            # keep folders reachable from the root through readable folders.
+            disclosable = set()
+            pending = children.pop(None, [])
+            while pending:
+                pk = pending.pop()
+                disclosable.add(pk)
+                pending.extend(children.pop(pk, ()))
+            queryset = queryset.filter(pk__in=disclosable)
+        return queryset, may_have_duplicates
+
     def get_form(self, request, obj=None, **kwargs):
         """
         Returns a Form class for use in the admin add view. This is used by
@@ -959,16 +983,21 @@ class FolderAdmin(PrimitivePermissionAwareModelAdmin):
         else:
             return None
 
-    def _tree_labels(self, request, folders, file_type=File, checks=()):
+    def _tree_labels(self, request, folders, file_type=File, checks=(), other_checks=None):
         # Retain labels for the confirmation page, not every polymorphic file.
+        # ``checks`` apply to the files of ``file_type``; ``other_checks`` to
+        # the folders and the remaining files (by default the same checks).
+        if other_checks is None:
+            other_checks = checks
         attach_ancestors(folders)
         preview = _TreePreview()
         for level, files in walk_subtrees(folders):
-            if checks and not preview.denied:
+            if (checks or other_checks) and not preview.denied:
                 # One denial decides the outcome; skip checking the rest.
                 preview.denied = not all(
                     getattr(obj, check)(request)
-                    for obj in itertools.chain(level.values(), files) for check in checks
+                    for obj in itertools.chain(level.values(), files)
+                    for check in (checks if isinstance(obj, file_type) else other_checks)
                 )
             for folder in level.values():
                 # Selected folders inside another selected subtree are also
@@ -1323,13 +1352,18 @@ class FolderAdmin(PrimitivePermissionAwareModelAdmin):
 
     copy_files_and_folders.short_description = _("Copy selected files and/or folders")
 
+    def _resize_tree_labels(self, request, folders):
+        return self._tree_labels(request, folders, Image, self._EDIT_CHECKS, self._READ_CHECKS)
+
     def _check_resize_perms(self, request, files_queryset, folders_queryset, tree=None):
-        # ``tree`` is the selection's _tree_labels() built with _READ_CHECKS.
+        # Resizing overwrites the images in place, so they need edit permission.
+        # Folders and other files are left untouched: read permission suffices.
+        # ``tree`` is the selection's _resize_tree_labels().
         if tree is None:
-            tree = self._tree_labels(request, list(folders_queryset), Image, self._READ_CHECKS)
+            tree = self._resize_tree_labels(request, list(folders_queryset))
         try:
             check_files_read_permissions(request, files_queryset)
-            check_files_edit_permissions(request, files_queryset)
+            check_files_edit_permissions(request, [f for f in files_queryset if isinstance(f, Image)])
         except PermissionDenied:
             return True
         return tree.denied
@@ -1418,7 +1452,7 @@ class FolderAdmin(PrimitivePermissionAwareModelAdmin):
 
         current_folder = self._get_current_action_folder(request, files_queryset, folders_queryset)
         selected = list(folders_queryset)
-        tree = self._tree_labels(request, selected, Image, self._READ_CHECKS)
+        tree = self._resize_tree_labels(request, selected)
         perms_needed = self._check_resize_perms(request, files_queryset, selected, tree)
         to_resize = self._list_all_to_resize(request, files_queryset, selected, tree)
 
