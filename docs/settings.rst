@@ -73,6 +73,13 @@ Public storage uses the default storage's backend. This is taken from Django's `
 setting if it exists or, if not, from the ``DEFAULT_FILE_STORAGE`` setting for compatibility
 with earlier Django versions (5.0 or below).
 
+.. note::
+
+    Only the backend class is taken from the default storage. Its ``OPTIONS``, for example
+    a container name or a custom location, are not used by django-filer. To set options, add
+    both ``ENGINE`` and ``OPTIONS`` to each entry in ``FILER_STORAGES`` that needs them.
+    ``OPTIONS`` without ``ENGINE`` are ignored.
+
 ``UPLOAD_TO`` is the function to generate the path relative to the storage root. The
 default generates a random path like ``1d/a5/1da50fee-5003-46a1-a191-b547125053a8/filename.jpg``. This
 will be applied whenever a file is uploaded or moved between public (without permission checks) and
