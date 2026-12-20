@@ -82,7 +82,8 @@ the inherited options rather than merging with them. An empty dictionary
 (``'OPTIONS': {}``) explicitly disables option inheritance.
 
 Storage entries using a different backend do not inherit Django's default
-storage options. The built-in private storage defaults remain unchanged.
+storage options. Outside legacy compatibility mode, Filer's built-in private
+storage retains its own default options unless explicitly overridden.
 
 For example, given the following Django storage configuration::
 
@@ -250,3 +251,17 @@ See :ref:`validation`.
 
 List of default file validators to be ignored.
 See :ref:`validation`.
+
+.. warning::
+
+    Inheriting Django's default storage options may change the effective
+    storage location of files in existing installations.
+
+    Before upgrading, check whether the inherited options change the
+    storage location, bucket or container used by Filer.
+
+    If necessary, explicitly configure the previous storage options in
+    ``FILER_STORAGES``, or back up and migrate existing files to the new
+    storage location while preserving their storage-relative paths.
+
+    This change does not automatically move existing files.

@@ -168,7 +168,12 @@ if FILER_0_8_COMPATIBILITY_MODE:
             },
             'thumbnails': {
                 'ENGINE': DEFAULT_FILE_STORAGE,
-                'OPTIONS': {},
+                'thumbnails': {
+                    'ENGINE': DEFAULT_FILE_STORAGE,
+                    'THUMBNAIL_OPTIONS': {
+                        'base_dir': 'filer_public_thumbnails',
+                    },
+},
                 'THUMBNAIL_OPTIONS': {
                     'base_dir': 'filer_public_thumbnails',
                 },
@@ -182,7 +187,12 @@ if FILER_0_8_COMPATIBILITY_MODE:
             },
             'thumbnails': {
                 'ENGINE': DEFAULT_FILE_STORAGE,
-                'OPTIONS': {},
+                'thumbnails': {
+                    'ENGINE': DEFAULT_FILE_STORAGE,
+                    'THUMBNAIL_OPTIONS': {
+                        'base_dir': 'filer_private_thumbnails',
+                    },
+                },
                 'THUMBNAIL_OPTIONS': {
                     'base_dir': 'filer_private_thumbnails',
                 },
@@ -197,29 +207,38 @@ FILER_STORAGES.rec_update(user_filer_storages)
 
 def update_storage_settings(user_settings, defaults, s, t):
     configured_entry = user_filer_storages.get(s, {}).get(t, {})
-    inherits_engine = not user_settings[s][t]['ENGINE']
+    entry = user_settings[s][t]
+    default_entry = defaults[s][t]
 
-    if inherits_engine:
-        user_settings[s][t]['ENGINE'] = defaults[s][t]['ENGINE']
+    if not entry['ENGINE']:
+        entry['ENGINE'] = default_entry['ENGINE']
 
     if 'OPTIONS' in configured_entry:
         options = configured_entry['OPTIONS']
-    elif user_settings[s][t]['ENGINE'] == DEFAULT_FILE_STORAGE:
+    elif (
+        s == 'private'
+        and entry['ENGINE'] == default_entry['ENGINE']
+        and not FILER_0_8_COMPATIBILITY_MODE
+    ):
+        # Preserve Filer's built-in private storage location and URL.
+        options = default_entry['OPTIONS']
+    elif entry['ENGINE'] == DEFAULT_FILE_STORAGE:
         options = DEFAULT_FILE_STORAGE_OPTIONS
-    elif inherits_engine:
-        options = defaults[s][t]['OPTIONS']
     else:
         options = {}
 
-    user_settings[s][t]['OPTIONS'] = options.copy()
+    entry['OPTIONS'] = options.copy()
+
     if t == 'main':
-        if 'UPLOAD_TO' not in user_settings[s][t]:
-            user_settings[s][t]['UPLOAD_TO'] = defaults[s][t]['UPLOAD_TO']
-        if 'UPLOAD_TO_PREFIX' not in user_settings[s][t]:
-            user_settings[s][t]['UPLOAD_TO_PREFIX'] = defaults[s][t]['UPLOAD_TO_PREFIX']
+        if 'UPLOAD_TO' not in entry:
+            entry['UPLOAD_TO'] = default_entry['UPLOAD_TO']
+        if 'UPLOAD_TO_PREFIX' not in entry:
+            entry['UPLOAD_TO_PREFIX'] = default_entry['UPLOAD_TO_PREFIX']
+
     if t == 'thumbnails':
-        if 'THUMBNAIL_OPTIONS' not in user_settings[s][t]:
-            user_settings[s][t]['THUMBNAIL_OPTIONS'] = defaults[s][t]['THUMBNAIL_OPTIONS']
+        if 'THUMBNAIL_OPTIONS' not in entry:
+            entry['THUMBNAIL_OPTIONS'] = default_entry['THUMBNAIL_OPTIONS']
+
     return user_settings
 
 
