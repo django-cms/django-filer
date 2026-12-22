@@ -5,6 +5,10 @@ CHANGELOG
 unreleased
 ==========
 
+* fix: ``sanitize_svg`` kept no ``data:`` URLs, so SVGs with embedded raster images
+  (e.g. Figma exports) lost their bitmaps on upload. Embedded PNG, JPEG, GIF and WebP
+  images are kept again; other ``data:`` URLs are still removed (#1667).
+
 * fix: Handle folder-name races during creation, copying, and moving. Copies
   reserve a fresh name instead of merging into a concurrently created folder;
   failed moves roll back file updates. Enforce unique root names on databases
