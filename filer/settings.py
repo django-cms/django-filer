@@ -74,21 +74,17 @@ MINIMAL_FILER_STORAGES = {
     'public': {
         'main': {
             'ENGINE': None,
-            'OPTIONS': {},
         },
         'thumbnails': {
             'ENGINE': None,
-            'OPTIONS': {},
         }
     },
     'private': {
         'main': {
             'ENGINE': None,
-            'OPTIONS': {},
         },
         'thumbnails': {
             'ENGINE': None,
-            'OPTIONS': {},
         },
     },
 }
@@ -168,12 +164,6 @@ if FILER_0_8_COMPATIBILITY_MODE:
             },
             'thumbnails': {
                 'ENGINE': DEFAULT_FILE_STORAGE,
-                'thumbnails': {
-                    'ENGINE': DEFAULT_FILE_STORAGE,
-                    'THUMBNAIL_OPTIONS': {
-                        'base_dir': 'filer_public_thumbnails',
-                    },
-},
                 'THUMBNAIL_OPTIONS': {
                     'base_dir': 'filer_public_thumbnails',
                 },
@@ -187,12 +177,6 @@ if FILER_0_8_COMPATIBILITY_MODE:
             },
             'thumbnails': {
                 'ENGINE': DEFAULT_FILE_STORAGE,
-                'thumbnails': {
-                    'ENGINE': DEFAULT_FILE_STORAGE,
-                    'THUMBNAIL_OPTIONS': {
-                        'base_dir': 'filer_private_thumbnails',
-                    },
-                },
                 'THUMBNAIL_OPTIONS': {
                     'base_dir': 'filer_private_thumbnails',
                 },
@@ -206,15 +190,15 @@ FILER_STORAGES.rec_update(user_filer_storages)
 
 
 def update_storage_settings(user_settings, defaults, s, t):
-    configured_entry = user_filer_storages.get(s, {}).get(t, {})
     entry = user_settings[s][t]
     default_entry = defaults[s][t]
 
     if not entry['ENGINE']:
         entry['ENGINE'] = default_entry['ENGINE']
 
-    if 'OPTIONS' in configured_entry:
-        options = configured_entry['OPTIONS']
+    # An explicit empty dictionary also disables inheritance.
+    if 'OPTIONS' in entry:
+        options = entry['OPTIONS']
     elif (
         s == 'private'
         and entry['ENGINE'] == default_entry['ENGINE']

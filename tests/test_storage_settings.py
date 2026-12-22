@@ -339,6 +339,20 @@ class StorageSettingsTests(SimpleTestCase):
                 (self.media_root / name).exists()
             )
 
+    def test_existing_file_keeps_its_name_after_storage_migration(self):
+        with self.configured_filer({'public': {'main': {'OPTIONS': {}}}}) as old:
+            name = old.FILER_PUBLICMEDIA_STORAGE.save(
+                'filer_public/a.txt', ContentFile(b'existing file'),
+            )
+
+        with self.configured_filer() as new:
+            storage = new.FILER_PUBLICMEDIA_STORAGE
+            self.assertFalse(storage.exists(name))
+            with (self.media_root / name).open('rb') as source:
+                self.assertEqual(storage.save(name, source), name)
+            with storage.open(name) as migrated:
+                self.assertEqual(migrated.read(), b'existing file')
+
     def assert_private_storage_defaults(self, config):
         for storage, directory in (
             (
