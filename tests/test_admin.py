@@ -9,15 +9,20 @@ from django.apps import apps
 from django.conf import settings
 from django.contrib import admin
 from django.contrib.admin import helpers
+from django.contrib.admin.models import DELETION, LogEntry
 from django.contrib.admin.templatetags.admin_urls import admin_urlname
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
 from django.contrib.messages import ERROR, get_messages
+from django.core.cache import cache
+from django.core.exceptions import PermissionDenied
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.forms.models import model_to_dict as model_to_dict_django
 from django.http import HttpRequest, HttpResponseForbidden
 from django.template import Context, Template
 from django.test import RequestFactory, TestCase
 from django.urls import reverse
+from django.utils.html import escape
 
 from easy_thumbnails.files import get_thumbnailer
 from easy_thumbnails.options import ThumbnailOptions
@@ -25,6 +30,7 @@ from easy_thumbnails.options import ThumbnailOptions
 from filer import settings as filer_settings
 from filer.admin import tools
 from filer.admin.folderadmin import FolderAdmin
+from filer.cache import clear_folder_permission_cache
 from filer.models import abstract
 from filer.models.filemodels import File
 from filer.models.foldermodels import Folder, FolderPermission
@@ -85,6 +91,23 @@ class FilerFolderAdminUrlsTests(TestCase):
         # TODO: not sure why the status code is 200
         self.assertEqual(response.status_code, 200)
 
+    def test_filer_make_root_folder_post_with_name_of_subfolder(self):
+        parent = Folder.objects.create(name="parent")
+        Folder.objects.create(name="sub", parent=parent)
+        url = reverse('admin:filer-directory_listing-make_root_folder')
+
+        with SettingsOverride(filer_settings, FILER_ENABLE_PERMISSIONS=True):
+            # A subfolder with the same name does not block a new root folder
+            response = self.client.post(url, {"name": "sub"})
+            self.assertEqual(response.status_code, 200)
+            self.assertNotContains(response, "Folder with this name already exists.")
+            self.assertTrue(Folder.objects.filter(parent__isnull=True, name="sub").exists())
+
+            # A root folder with the same name does
+            response = self.client.post(url, {"name": "sub"})
+            self.assertContains(response, "Folder with this name already exists.")
+            self.assertEqual(Folder.objects.filter(parent__isnull=True, name="sub").count(), 1)
+
     def test_filer_remember_last_opened_directory(self):
         folder = Folder.objects.create(name='remember me please')
 
@@ -131,17 +154,49 @@ class FilerFolderAdminUrlsTests(TestCase):
         # Polymorphic resolves content types once per process: warm that cache so
         # that the query count does not depend on which tests ran before
         self.client.get(reverse('admin:filer-directory_listing-unfiled_images'))
-        with self.assertNumQueries(3):
+        with self.assertNumQueries(4):
             # Expected queries:
             # 1. Authentication check
-            # 2. Loading directory data and thumbnails (1 query)
-            # 3. Selecting file and owner data
+            # 2. Count files without materializing the directory
+            # 3. Load the page and thumbnail annotations
+            # 4. Select polymorphic image and owner data
             response = self.client.get(reverse('admin:filer-directory_listing-unfiled_images'))
         self.assertContains(response, "test_image_0.jpg")
         self.assertContains(response, "/media/my-preferred-base-url-for-source-files/")
         self.assertContains(response, "/media/my-preferred-base-url-for-thumbnails/")
         for thumbnail_url in thumbnail_urls:
             self.assertContains(response, thumbnail_url)
+
+    def test_folder_counts_batched(self):
+        parent = Folder.objects.create(name='parent')
+        populated = Folder.objects.create(name='populated', parent=parent)
+        empty = Folder.objects.create(name='empty', parent=parent)
+        Folder.objects.bulk_create([
+            Folder(name=f'child-{index}', parent=populated) for index in range(2)
+        ])
+        File.objects.bulk_create([
+            File(name=f'file-{index}', folder=populated) for index in range(3)
+        ])
+        request = RequestFactory().get('/')
+        request.user = self.superuser
+        request.session = {}
+        folder_admin = admin.site._registry[Folder]
+
+        for query in ('', 'p', 'empty'):
+            with self.subTest(query=query):
+                request.GET = request.GET.copy()
+                request.GET['q'] = query
+                response = folder_admin.directory_listing(request, parent.pk)
+                folders = list(response.context_data['folder_children'])
+
+                # Counts must be available without per-folder queries, including search.
+                with self.assertNumQueries(0):
+                    counts = {folder.pk: (folder.children_count, folder.file_count) for folder in folders}
+
+                if query != 'empty':
+                    self.assertEqual(counts[populated.pk], (2, 3))
+                if query != 'p':
+                    self.assertEqual(counts[empty.pk], (0, 0))
 
     def test_validate_no_duplicate_folders(self):
         FOLDER_NAME = "root folder 1"
@@ -476,8 +531,10 @@ class FilerImageAdminUrlsTests(TestCase):
         self.assertEqual(url, self.file_object.get_admin_expand_view_url())
         self.assertContains(
             response,
-            f"""<img id="img" src="{original_url}" onclick="this.classList.toggle('zoom')"/>"""
+            f"""<img id="img" src="{original_url}" alt="{escape(self.file_object.label)}" """
         )
+        self.assertContains(response, f"<title>{escape(self.file_object.label)}</title>")
+        self.assertContains(response, '<html lang="')
 
     def test_file_expand_view(self):
         """SVGs stored as File (not Image) have an expand view, too, see #1590"""
@@ -494,7 +551,7 @@ class FilerImageAdminUrlsTests(TestCase):
         self.assertEqual(url, file.get_admin_expand_view_url())
         self.assertContains(
             response,
-            f"""<img id="img" src="{file.url}" onclick="this.classList.toggle('zoom')"/>"""
+            f"""<img id="img" src="{file.url}" alt="{escape(file.label)}" """
         )
 
     def test_expand_view_requires_read_permission(self):
@@ -805,7 +862,7 @@ class FilerClipboardAdminUrlsTests(TestCase):
             self.assertEqual(messages[0].level, ERROR)
 
             abstract.FILER_MAX_IMAGE_PIXELS = 800 * 300  # Triggers warning
-            folder = Folder.objects.create(name='foo')
+            folder = Folder.objects.create(name='warning')
             with open(self.filename, 'rb') as fh:
                 file_obj = django.core.files.File(fh)
                 url = reverse(
@@ -827,6 +884,27 @@ class FilerClipboardAdminUrlsTests(TestCase):
             # Restore in a finally: FILER_MAX_IMAGE_PIXELS is a module global, so a
             # failing assertion would otherwise leak it into every later test.
             abstract.FILER_MAX_IMAGE_PIXELS = DEFAULT_MAX_IMAGE_PIXELS
+
+    def test_filer_upload_error_message_only_for_uploaders_without_inline_errors(self):
+        """filer's own uploaders show errors themselves; a session message would repeat
+        the error after the listing reloads"""
+        folder = Folder.objects.create(name='foo')
+        url = reverse('admin:filer-ajax_upload', kwargs={'folder_id': folder.pk})
+        empty_file = SimpleUploadedFile('empty.html', b'', content_type='text/html')
+
+        response = self.client.post(url, {'file': empty_file}, HTTP_X_FILER_INLINE_ERRORS='1')
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn('empty', json.loads(response.content.decode('utf-8'))['error'])
+        self.assertEqual(list(get_messages(response.wsgi_request)), [])
+
+        empty_file = SimpleUploadedFile('empty.html', b'', content_type='text/html')
+        response = self.client.post(url, {'file': empty_file})
+
+        self.assertEqual(response.status_code, 400)
+        messages = list(get_messages(response.wsgi_request))
+        self.assertEqual(len(messages), 1)
+        self.assertEqual(messages[0].level, ERROR)
 
     def test_filer_max_pixel_deactivation(self):
         from django.core.checks import Warning
@@ -1501,6 +1579,21 @@ class FilerDeleteOperationTests(BulkOperationsMixin, TestCase):
         })
         self.assertEqual(File.objects.filter(folder__in=[self.folder.id, self.sub_folder1.id]).count(), 0)
 
+    def test_delete_folders_action_logs_folders(self):
+        url = reverse('admin:filer-directory_listing', args=(self.folder.id,))
+        self.client.post(url, {
+            'action': 'delete_files_or_folders',
+            'post': 'yes',
+            helpers.ACTION_CHECKBOX_NAME: ['folder-%d' % self.sub_folder1.id],
+        })
+
+        # Selected folders must be logged, not only their files.
+        self.assertTrue(LogEntry.objects.filter(
+            action_flag=DELETION,
+            content_type__model='folder',
+            object_id=str(self.sub_folder1.id),
+        ).exists())
+
 
 class FilerResizeOperationTests(BulkOperationsMixin, TestCase):
     # TODO: Test recursive (files and folders tree) processing.
@@ -1569,6 +1662,204 @@ class FilerResizeOperationTests(BulkOperationsMixin, TestCase):
                     expected_subj_x=20, expected_subj_y=150,  # at the center
                 )
 
+    def _create_read_only_user(self):
+        """Create a staff user who may read but not edit Src."""
+        staff_user = User.objects.create_user(username='joe', password='x', is_staff=True)
+        staff_user.user_permissions.add(*Permission.objects.filter(
+            content_type__app_label='filer',
+        ))
+        FolderPermission.objects.create(
+            folder=self.src_folder,
+            user=staff_user,
+            type=FolderPermission.ALL,
+            can_read=FolderPermission.ALLOW,
+            can_edit=FolderPermission.DENY,
+            can_add_children=FolderPermission.DENY,
+        )
+        # Folder permissions are cached by user pk, which the next test reuses.
+        clear_folder_permission_cache(staff_user)
+        self.addCleanup(clear_folder_permission_cache, staff_user)
+        return staff_user
+
+    def _resize_as_read_only_user(self, url, selection, staff_user=None):
+        """Post the resize action as a staff user who may read but not edit Src."""
+        if staff_user is None:
+            self._create_read_only_user()
+        self.client.logout()
+        self.client.login(username='joe', password='x')
+        with SettingsOverride(filer_settings, FILER_ENABLE_PERMISSIONS=True):
+            return self.client.post(url, {
+                'action': 'resize_images',
+                'post': 'yes',
+                'width': 50,
+                'height': 50,
+                'crop': False,
+                'upscale': False,
+                helpers.ACTION_CHECKBOX_NAME: selection,
+            })
+
+    def test_resize_selected_file_requires_edit_permission(self):
+        url = reverse('admin:filer-directory_listing', kwargs={'folder_id': self.src_folder.pk})
+        response = self._resize_as_read_only_user(url, 'file-%d' % self.image_obj.pk)
+        self.assertEqual(response.status_code, 403)
+        self.image_obj.refresh_from_db()
+        self.assertEqual((self.image_obj.width, self.image_obj.height), (800, 600))
+
+    def test_resize_selected_folder_requires_edit_permission(self):
+        # Images inside a selected folder are overwritten in place, so read
+        # permission on the folder tree is not enough.
+        nested = Folder.objects.create(name='nested', parent=self.src_folder)
+        nested_image = self.create_image(nested)
+        url = reverse('admin:filer-directory_listing-root')
+        response = self._resize_as_read_only_user(url, 'folder-%d' % self.src_folder.pk)
+        self.assertEqual(response.status_code, 403)
+        for image in (self.image_obj, nested_image):
+            image.refresh_from_db()
+            self.assertEqual((image.width, image.height), (800, 600))
+
+    def _own_image_next_to_foreign_file(self):
+        # The user may edit their own image, but neither Src nor the other file.
+        staff_user = self._create_read_only_user()
+        self.image_obj.owner = staff_user
+        self.image_obj.save()
+        other_file = self.create_file(self.src_folder)
+        return staff_user, other_file
+
+    def test_resize_selected_folder_ignores_edit_permission_of_other_files(self):
+        # Only images are overwritten: a non-image file the user cannot edit
+        # (and the folder itself) must not block resizing editable images.
+        staff_user, other_file = self._own_image_next_to_foreign_file()
+        url = reverse('admin:filer-directory_listing-root')
+        response = self._resize_as_read_only_user(url, 'folder-%d' % self.src_folder.pk, staff_user)
+        self.assertEqual(response.status_code, 302)
+        self.image_obj.refresh_from_db()
+        self.assertEqual(self.image_obj.width, 50)
+
+    def test_resize_selected_files_ignores_edit_permission_of_other_files(self):
+        staff_user, other_file = self._own_image_next_to_foreign_file()
+        url = reverse('admin:filer-directory_listing', kwargs={'folder_id': self.src_folder.pk})
+        selection = ['file-%d' % self.image_obj.pk, 'file-%d' % other_file.pk]
+        response = self._resize_as_read_only_user(url, selection, staff_user)
+        self.assertEqual(response.status_code, 302)
+        self.image_obj.refresh_from_db()
+        self.assertEqual(self.image_obj.width, 50)
+
+    def test_resize_selected_folder_requires_edit_permission_on_every_image(self):
+        # One image the user cannot edit still blocks the whole action.
+        staff_user, other_file = self._own_image_next_to_foreign_file()
+        foreign_image = self.create_image(self.src_folder)
+        url = reverse('admin:filer-directory_listing-root')
+        response = self._resize_as_read_only_user(url, 'folder-%d' % self.src_folder.pk, staff_user)
+        self.assertEqual(response.status_code, 403)
+        for image in (self.image_obj, foreign_image):
+            image.refresh_from_db()
+            self.assertEqual((image.width, image.height), (800, 600))
+
+
+class FolderChangeViewParentTests(TestCase):
+    """The folder change view must not move the folder to a posted ``parent_id``."""
+
+    def setUp(self):
+        self.user = User.objects.create_user(username='joe', password='x', is_staff=True)
+        self.user.user_permissions.add(*Permission.objects.filter(content_type__app_label='filer'))
+        other = User.objects.create_user(username='other', password='x')
+        self.folder = Folder.objects.create(name='mine', owner=self.user)
+        self.child = Folder.objects.create(name='child', owner=self.user, parent=self.folder)
+        self.secret = Folder.objects.create(name='secret', owner=other)
+        Folder.objects.create(name='mine', owner=other, parent=self.secret)
+        clear_folder_permission_cache(self.user)
+        self.addCleanup(clear_folder_permission_cache, self.user)
+        self.client.login(username='joe', password='x')
+
+    def _change(self, parent, in_query, name='mine'):
+        url = reverse('admin:filer_folder_change', args=(self.folder.pk,))
+        data = {'name': name, 'owner': self.user.pk}
+        if in_query:
+            url += '?parent_id=%d' % parent.pk
+        else:
+            data['parent_id'] = parent.pk
+        with SettingsOverride(filer_settings, FILER_ENABLE_PERMISSIONS=True):
+            return self.client.post(url, data)
+
+    def test_parent_id_does_not_move_folder(self):
+        for parent in (self.secret, self.child):
+            for in_query in (True, False):
+                with self.subTest(parent=parent.name, in_query=in_query):
+                    response = self._change(parent, in_query, name='renamed')
+                    self.assertEqual(response.status_code, 302)
+                    self.folder.refresh_from_db()
+                    self.assertIsNone(self.folder.parent_id)
+                    self.assertEqual(self.folder.name, 'renamed')
+
+    def test_parent_id_does_not_skip_name_validation(self):
+        Folder.objects.create(name='taken')
+        response = self._change(self.secret, in_query=True, name='taken')
+        self.assertContains(response, 'Folder with this name already exists.')
+        self.folder.refresh_from_db()
+        self.assertEqual(self.folder.name, 'mine')
+
+
+class FolderAdminSaveFormParentTests(TestCase):
+    """
+    ``FolderAdmin.save_form`` places a new folder below ``parent_id`` only if the user may add children there.
+
+    The admin add view itself is disabled (``has_add_permission`` is always false), so ``save_form`` is
+    called directly.
+    """
+
+    def setUp(self):
+        self.user = User.objects.create_user(username='joe', password='x', is_staff=True)
+        self.user.user_permissions.add(*Permission.objects.filter(content_type__app_label='filer'))
+        other = User.objects.create_user(username='other', password='x')
+        self.folder = Folder.objects.create(name='mine', owner=self.user)
+        self.secret = Folder.objects.create(name='secret', owner=other)
+        clear_folder_permission_cache(self.user)
+        self.addCleanup(clear_folder_permission_cache, self.user)
+        self.folder_admin = FolderAdmin(Folder, admin.site)
+
+    def _save_form(self, parent_id, in_query):
+        url = reverse('admin:filer_folder_add')
+        data = {'name': 'new'}
+        if in_query:
+            url += '?parent_id=%s' % parent_id
+        else:
+            data['parent_id'] = parent_id
+        request = RequestFactory().post(url, data)
+        request.user = self.user
+        form = self.folder_admin.get_form(request)(request.POST)
+        self.assertTrue(form.is_valid())
+        with SettingsOverride(filer_settings, FILER_ENABLE_PERMISSIONS=True):
+            return self.folder_admin.save_form(request, form, change=False)
+
+    def test_add_view_is_forbidden(self):
+        self.client.login(username='joe', password='x')
+        response = self.client.post(
+            reverse('admin:filer_folder_add'), {'name': 'new', 'parent_id': self.folder.pk}
+        )
+        self.assertEqual(response.status_code, 403)
+        self.assertFalse(Folder.objects.filter(name='new').exists())
+
+    def test_parent_id_places_new_folder(self):
+        for in_query in (True, False):
+            with self.subTest(in_query=in_query):
+                folder = self._save_form(self.folder.pk, in_query)
+                self.assertIsNone(folder.pk)
+                self.assertEqual(folder.parent, self.folder)
+
+    def test_parent_without_add_children_permission_is_rejected(self):
+        for in_query in (True, False):
+            with self.subTest(in_query=in_query):
+                with self.assertRaises(PermissionDenied):
+                    self._save_form(self.secret.pk, in_query)
+
+    def test_invalid_parent_id_is_rejected(self):
+        missing = Folder.objects.order_by('-pk').first().pk + 1
+        for parent_id in (missing, 'abc'):
+            for in_query in (True, False):
+                with self.subTest(parent_id=parent_id, in_query=in_query):
+                    with self.assertRaises(PermissionDenied):
+                        self._save_form(parent_id, in_query)
+
 
 class PermissionAdminTest(TestCase):
     def setUp(self):
@@ -1589,6 +1880,8 @@ class PermissionAdminTest(TestCase):
 class FolderListingTest(TestCase):
 
     def setUp(self):
+        cache.clear()
+        self.addCleanup(cache.clear)
         superuser = create_superuser()
         self.staff_user = User.objects.create_user(
             username='joe', password='x', email='joe@mata.com')
@@ -1635,9 +1928,10 @@ class FolderListingTest(TestCase):
 
     def test_folder_ownership(self):
         with SettingsOverride(filer_settings, FILER_ENABLE_PERMISSIONS=True):
+            # Owned descendants remain reachable from the root without
+            # disclosing the name of their unreadable parent.
             response = self.client.get(
-                reverse('admin:filer-directory_listing',
-                        kwargs={'folder_id': self.parent.id}))
+                reverse('admin:filer-directory_listing-root'))
             item_list = response.context['paginated_items'].object_list
             # user sees only 1 folder : FOO
             # he doesn't see BAR, BAZ and SPAM because he doesn't own them
@@ -1657,8 +1951,7 @@ class FolderListingTest(TestCase):
                 can_read=FolderPermission.ALLOW,
                 can_add_children=FolderPermission.ALLOW)
             response = self.client.get(
-                reverse('admin:filer-directory_listing',
-                        kwargs={'folder_id': self.parent.id}))
+                reverse('admin:filer-directory_listing-root'))
             item_list = response.context['paginated_items'].object_list
             # user sees 2 folder : FOO, BAR
             self.assertEqual(

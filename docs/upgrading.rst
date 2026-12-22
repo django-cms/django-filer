@@ -7,6 +7,68 @@ Usually upgrade procedure is straightforward: update the package and run migrati
 require special attention from the developer and here we provide upgrade instructions for such cases.
 
 
+.. _storage-options-upgrade:
+
+Storage options and existing files
+----------------------------------
+
+Filer now inherits Django's ``STORAGES['default']['OPTIONS']`` for matching
+backends and honors explicit ``OPTIONS`` even when ``ENGINE`` is omitted.
+Compare the old and new locations, buckets and prefixes for both originals
+and thumbnails. Check private storage too, especially in legacy compatibility
+mode. Explicitly selecting ``filer.storage.PrivateFileSystemStorage`` without
+options now uses Filer's private directories outside legacy mode.
+
+To keep the old location, set the previous options for each affected entry
+in :ref:`FILER_STORAGES`. Use ``'OPTIONS': {}`` if the backend previously
+ran without options. For private filesystem storage, an empty dictionary
+removes Filer's private defaults and can put files under Django's public
+``MEDIA_ROOT``. Specify the private ``location`` and ``base_url`` explicitly.
+
+Legacy compatibility mode ignores ``FILER_STORAGES``.
+
+To switch locations, migrate the files **before** deploying the new settings.
+
+#. Pause uploads and other writes, including thumbnail generation. Back up
+   the existing files and database.
+#. Copy each affected storage's files to its new root, preserving names
+   relative to the old root. For example, if the root changes from
+   ``/old/media`` to ``/new/media``, copy ``/old/media/filer_public/a.jpg``
+   to ``/new/media/filer_public/a.jpg``. Filer stores ``filer_public/a.jpg``
+   in the database, so the stored name stays unchanged.
+#. Verify the copies and ensure private files and thumbnails cannot be
+   served directly. Switch settings and check that existing files and
+   thumbnails open through Filer before resuming writes. Keep the old
+   copies until verification is complete.
+
+
+Root folder name uniqueness
+---------------------------
+
+Migration ``0019_unique_root_folder_name`` prevents duplicate root folder names
+on databases supporting partial unique indexes (including PostgreSQL and SQLite).
+If duplicate roots already exist, the migration stops and asks you to rename
+conflicting folders before retrying. It does not rename or merge user data.
+If a concurrent write creates duplicates after the initial check, constraint
+creation stops with the same instructions. Pause folder writes while resolving
+the conflicts and retrying the migration to avoid repeated failures.
+You can find conflicts in the Django shell with:
+
+.. code-block:: python
+
+    from django.db.models import Count
+    from filer.models import Folder
+
+    Folder.objects.filter(parent__isnull=True).order_by().values("name").annotate(
+        total=Count("pk")
+    ).filter(total__gt=1)
+
+MySQL and MariaDB do not support partial unique indexes. Django reports
+``models.W036`` and skips this constraint on those backends; concurrent root
+creation remains unprotected there. The existing uniqueness constraint on
+non-root siblings continues to apply on all supported backends.
+
+
 from 3.x to 3.6
 ---------------
 
