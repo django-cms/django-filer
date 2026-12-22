@@ -44,6 +44,12 @@ from ..thumbnail_processors import normalize_subject_location
 from ..utils.compatibility import get_delete_permission
 from ..utils.filer_easy_thumbnails import FilerActionThumbnailer
 from ..utils.loader import load_model
+from ..utils.provenance import (
+    Provenance,
+    ai_digital_source_type_q,
+    digital_source_type_q,
+    get_offered_digital_source_types,
+)
 from ..utils.queries import batched_querysets, chunked_by_pk
 from . import views
 from .forms import CopyFilesAndFoldersForm, RenameFilesForm, ResizeImagesForm
@@ -67,6 +73,14 @@ from .tools import (
 
 
 Image = load_model(FILER_IMAGE_MODEL)
+
+def get_provenance_filters():
+    """Filters of the directory listing by the digital source type of images:
+    any denoting generative AI, or one of the offered IPTC terms."""
+    return {
+        'ai': _('Created or edited using generative AI'),
+        **get_offered_digital_source_types(),
+    }
 
 
 @dataclass
@@ -103,6 +117,30 @@ class FolderAdmin(PrimitivePermissionAwareModelAdmin):
     order_by_file_fields = ['_file_size', 'original_filename', 'name', 'owner',
                             'uploaded_at', 'modified_at']
 
+    def get_search_results(self, request, queryset, search_term):
+        # Feeds Django's autocomplete view. That view accepts any foreign key
+        # to Folder as its source and only checks the model-level view
+        # permission, so the results have to be scoped to readable folders here.
+        queryset, may_have_duplicates = super().get_search_results(request, queryset, search_term)
+        perms = FolderPermission.objects.get_read_id_list(request.user)
+        if perms != 'All':
+            readable = self.model._default_manager.filter(
+                models.Q(id__in=perms) | models.Q(owner=request.user)
+            ).order_by()
+            children = {}
+            for pk, parent_id in readable.values_list('pk', 'parent_id'):
+                children.setdefault(parent_id, []).append(pk)
+            # Results are labelled with Folder.__str__, the full path: only
+            # keep folders reachable from the root through readable folders.
+            disclosable = set()
+            pending = children.pop(None, [])
+            while pending:
+                pk = pending.pop()
+                disclosable.add(pk)
+                pending.extend(children.pop(pk, ()))
+            queryset = queryset.filter(pk__in=disclosable)
+        return queryset, may_have_duplicates
+
     def get_form(self, request, obj=None, **kwargs):
         """
         Returns a Form class for use in the admin add view. This is used by
@@ -111,7 +149,7 @@ class FolderAdmin(PrimitivePermissionAwareModelAdmin):
         parent_id = request.GET.get('parent_id', None)
         if not parent_id:
             parent_id = request.POST.get('parent_id', None)
-        if parent_id:
+        if parent_id and obj is None:
             return AddFolderPopupForm
         else:
             folder_form = super().get_form(
@@ -146,8 +184,15 @@ class FolderAdmin(PrimitivePermissionAwareModelAdmin):
         parent_id = request.GET.get('parent_id', None)
         if not parent_id:
             parent_id = request.POST.get('parent_id', None)
-        if parent_id:
-            parent = self.get_queryset(request).get(id=parent_id)
+        # ``parent_id`` only places new folders. Existing folders are moved by
+        # the move action, which checks the destination and rejects cycles.
+        if parent_id and not change:
+            try:
+                parent = self.get_queryset(request).get(id=parent_id)
+            except (self.model.DoesNotExist, ValueError):
+                raise PermissionDenied
+            if not parent.has_add_children_permission(request):
+                raise PermissionDenied
             r.parent = parent
         return r
 
@@ -338,8 +383,13 @@ class FolderAdmin(PrimitivePermissionAwareModelAdmin):
         # Limit search results to current folder.
         limit_search_to_folder = request.GET.get('limit_search_to_folder',
                                                  False) in (True, 'on')
+        # Filter images by their digital source type
+        provenance_filter = request.GET.get('provenance', '')
+        provenance_filters = get_provenance_filters()
+        if provenance_filter not in provenance_filters:
+            provenance_filter = ''
 
-        if len(search_terms) > 0:
+        if len(search_terms) > 0 or provenance_filter:
             if folder and limit_search_to_folder and not folder.is_root:
                 # TODO: Keep descendants in SQL (recursive CTE or materialized
                 # path) to avoid backend parameter limits. Splitting IN clauses
@@ -355,6 +405,10 @@ class FolderAdmin(PrimitivePermissionAwareModelAdmin):
                 file_qs = File.objects.all()
             folder_qs = self.filter_folder(folder_qs, search_terms)
             file_qs = self.filter_file(file_qs, search_terms)
+            if provenance_filter:
+                # Folders have no provenance
+                folder_qs = folder_qs.none()
+                file_qs = self.filter_file_provenance(file_qs, provenance_filter)
 
             show_result_count = True
         else:
@@ -515,6 +569,8 @@ class FolderAdmin(PrimitivePermissionAwareModelAdmin):
             'file_count': items.file_count,
             'thumbnail_size': FILER_TABLE_ICON_SIZE if list_type == TABLE_LIST_TYPE else FILER_THUMBNAIL_ICON_SIZE,
             'limit_search_to_folder': limit_search_to_folder,
+            'provenance_filter': provenance_filter,
+            'provenance_filters': provenance_filters.items(),
             'is_popup': popup_status(request),
             'filer_admin_context': AdminContext(request),
             # needed in the admin/base.html template for logout links
@@ -532,6 +588,13 @@ class FolderAdmin(PrimitivePermissionAwareModelAdmin):
             'can_make_folder': request.user.is_superuser or (folder.is_root and settings.FILER_ALLOW_REGULAR_USERS_TO_ADD_ROOT_FOLDERS) or permissions.get("has_add_children_permission"),
         })
         return TemplateResponse(request, self.directory_listing_template, context)
+
+    def filter_file_provenance(self, qs, provenance_filter):
+        if provenance_filter == 'ai':
+            images = Image.objects.filter(ai_digital_source_type_q())
+        else:
+            images = Image.objects.filter(digital_source_type_q(provenance_filter))
+        return qs.filter(pk__in=images.values('pk'))
 
     def _with_folder_counts(self, queryset):
         children = Folder.objects.filter(parent_id=OuterRef('pk')).order_by().values('parent_id')
@@ -959,16 +1022,21 @@ class FolderAdmin(PrimitivePermissionAwareModelAdmin):
         else:
             return None
 
-    def _tree_labels(self, request, folders, file_type=File, checks=()):
+    def _tree_labels(self, request, folders, file_type=File, checks=(), other_checks=None):
         # Retain labels for the confirmation page, not every polymorphic file.
+        # ``checks`` apply to the files of ``file_type``; ``other_checks`` to
+        # the folders and the remaining files (by default the same checks).
+        if other_checks is None:
+            other_checks = checks
         attach_ancestors(folders)
         preview = _TreePreview()
         for level, files in walk_subtrees(folders):
-            if checks and not preview.denied:
+            if (checks or other_checks) and not preview.denied:
                 # One denial decides the outcome; skip checking the rest.
                 preview.denied = not all(
                     getattr(obj, check)(request)
-                    for obj in itertools.chain(level.values(), files) for check in checks
+                    for obj in itertools.chain(level.values(), files)
+                    for check in (checks if isinstance(obj, file_type) else other_checks)
                 )
             for folder in level.values():
                 # Selected folders inside another selected subtree are also
@@ -1323,13 +1391,18 @@ class FolderAdmin(PrimitivePermissionAwareModelAdmin):
 
     copy_files_and_folders.short_description = _("Copy selected files and/or folders")
 
+    def _resize_tree_labels(self, request, folders):
+        return self._tree_labels(request, folders, Image, self._EDIT_CHECKS, self._READ_CHECKS)
+
     def _check_resize_perms(self, request, files_queryset, folders_queryset, tree=None):
-        # ``tree`` is the selection's _tree_labels() built with _READ_CHECKS.
+        # Resizing overwrites the images in place, so they need edit permission.
+        # Folders and other files are left untouched: read permission suffices.
+        # ``tree`` is the selection's _resize_tree_labels().
         if tree is None:
-            tree = self._tree_labels(request, list(folders_queryset), Image, self._READ_CHECKS)
+            tree = self._resize_tree_labels(request, list(folders_queryset))
         try:
             check_files_read_permissions(request, files_queryset)
-            check_files_edit_permissions(request, files_queryset)
+            check_files_edit_permissions(request, [f for f in files_queryset if isinstance(f, Image)])
         except PermissionDenied:
             return True
         return tree.denied
@@ -1368,7 +1441,9 @@ class FolderAdmin(PrimitivePermissionAwareModelAdmin):
     def _resize_image(self, image, form_data):
         original_width = float(image.width)
         original_height = float(image.height)
-        thumbnailer = FilerActionThumbnailer(file=image.file, name=image.file.name, source_storage=image.file.source_storage, thumbnail_storage=image.file.source_storage)
+        thumbnailer = FilerActionThumbnailer(
+            file=image.file, name=image.file.name, source_storage=image.file.source_storage,
+            thumbnail_storage=image.file.source_storage, digital_source_type=image.digital_source_type)
         # This should overwrite the original image
         new_image = thumbnailer.get_thumbnail({
             'size': tuple(int(form_data[d] or 0) for d in ('width', 'height')),
@@ -1377,9 +1452,14 @@ class FolderAdmin(PrimitivePermissionAwareModelAdmin):
             'subject_location': image.subject_location,
         })
         image.file.file = new_image.file
+        # The provenance describes the uploaded image: keep it, although the
+        # resized file cannot carry the Content Credentials of the original.
+        provenance = Provenance(image.digital_source_type, image.has_content_credentials)
+        edited = image.digital_source_type_edited
         # Since only file data was changed, there is no way for file field to know about the change.
         # To update size, sha1, width and height fields let's call file_data_changed callback directly.
         image.file_data_changed()
+        image._set_provenance(provenance, edited=edited)
         image.save()
 
         subject_location = normalize_subject_location(image.subject_location)
@@ -1418,7 +1498,7 @@ class FolderAdmin(PrimitivePermissionAwareModelAdmin):
 
         current_folder = self._get_current_action_folder(request, files_queryset, folders_queryset)
         selected = list(folders_queryset)
-        tree = self._tree_labels(request, selected, Image, self._READ_CHECKS)
+        tree = self._resize_tree_labels(request, selected)
         perms_needed = self._check_resize_perms(request, files_queryset, selected, tree)
         to_resize = self._list_all_to_resize(request, files_queryset, selected, tree)
 

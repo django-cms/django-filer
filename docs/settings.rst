@@ -73,6 +73,52 @@ Public storage uses the default storage's backend. This is taken from Django's `
 setting if it exists or, if not, from the ``DEFAULT_FILE_STORAGE`` setting for compatibility
 with earlier Django versions (5.0 or below).
 
+When a storage entry uses Django's default storage backend and does not
+specify ``OPTIONS``, it inherits the options from
+``STORAGES['default']['OPTIONS']``.
+
+If ``OPTIONS`` is explicitly specified in ``FILER_STORAGES``, it replaces
+the inherited options rather than merging with them. An empty dictionary
+(``'OPTIONS': {}``) explicitly disables option inheritance.
+
+Storage entries using a different backend do not inherit Django's default
+storage options. Outside legacy compatibility mode, Filer's built-in private
+storage retains its own default options unless explicitly overridden.
+
+In ``FILER_0_8_COMPATIBILITY_MODE``, Filer ignores ``FILER_STORAGES`` and
+uses Django's default backend and options for both public and private files
+and thumbnails.
+
+.. warning::
+
+    Changing storage options can make existing files unreachable. Filer
+    does not move files automatically. Before upgrading, follow the
+    :ref:`storage-options-upgrade` instructions.
+
+For example, given the following Django storage configuration::
+
+    STORAGES = {
+        'default': {
+            'BACKEND': 'django.core.files.storage.FileSystemStorage',
+            'OPTIONS': {
+                'location': '/path/to/media',
+                'base_url': '/media/',
+            },
+        },
+    }
+
+The following configuration inherits Django's default storage options for
+public files, but not for public thumbnails::
+
+    FILER_STORAGES = {
+        'public': {
+            'main': {},
+            'thumbnails': {
+                'OPTIONS': {},
+            },
+        },
+    }
+
 ``UPLOAD_TO`` is the function to generate the path relative to the storage root. The
 default generates a random path like ``1d/a5/1da50fee-5003-46a1-a191-b547125053a8/filename.jpg``. This
 will be applied whenever a file is uploaded or moved between public (without permission checks) and
@@ -215,3 +261,49 @@ See :ref:`validation`.
 
 List of default file validators to be ignored.
 See :ref:`validation`.
+
+``FILER_STRIP_EXIF_KEEP_C2PA``
+------------------------------
+
+Defaults to ``True``: ``strip_exif`` leaves images with detected embedded C2PA
+Content Credentials byte for byte unchanged. This preserves the credentials
+and **all other metadata**, including locations and author names. Signatures
+are not verified. Set to ``False`` to sanitize these images too, removing the
+credentials. See :ref:`validation` and :ref:`provenance`.
+
+
+``FILER_STRIP_EXIF_KEEP_DIGITAL_SOURCE_TYPE``
+---------------------------------------------
+
+Defaults to ``True``: the ``strip_exif`` upload sanitizer writes the IPTC digital
+source type of an image, which e.g. marks images created using generative AI, back
+into the sanitized file. Set it to ``False`` to strip it, too. This does not
+affect originals left unchanged by ``FILER_STRIP_EXIF_KEEP_C2PA``.
+See :ref:`validation`.
+
+
+``FILER_AI_DIGITAL_SOURCE_TYPES``
+---------------------------------
+
+The IPTC digital source types, as terms or URIs, that mark an image as created or
+edited using generative AI. They decide on ``Image.is_ai_generated``, the "AI"
+label in the directory listing and its generative AI filter. Defaults to::
+
+    FILER_AI_DIGITAL_SOURCE_TYPES = (
+        "trainedAlgorithmicMedia",
+        "compositeWithTrainedAlgorithmicMedia",
+    )
+
+To also count composites with generative AI elements, add ``"compositeSynthetic"``.
+See :ref:`provenance`.
+
+
+``FILER_DIGITAL_SOURCE_TYPE_CHOICES``
+-------------------------------------
+
+The IPTC digital source types, as terms or URIs, that the admin offers to set for
+an image and to filter the directory listing by. Defaults to
+``FILER_AI_DIGITAL_SOURCE_TYPES``.
+
+The setting does not restrict what is detected: images keep any other digital
+source type stated in their metadata. See :ref:`provenance`.
