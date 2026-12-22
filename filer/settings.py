@@ -62,8 +62,11 @@ FILER_FILE_MODELS = getattr(
     settings, 'FILER_FILE_MODELS',
     (FILER_IMAGE_MODEL, 'filer.File'))
 
+DEFAULT_FILE_STORAGE_OPTIONS = {}
+
 if hasattr(settings, "STORAGES") and 'default' in settings.STORAGES:
     DEFAULT_FILE_STORAGE = settings.STORAGES['default'].get('BACKEND', 'django.core.files.storage.FileSystemStorage')
+    DEFAULT_FILE_STORAGE_OPTIONS = settings.STORAGES['default'].get('OPTIONS', {})
 else:
     DEFAULT_FILE_STORAGE = getattr(settings, 'DEFAULT_FILE_STORAGE', 'django.core.files.storage.FileSystemStorage')
 
@@ -71,21 +74,17 @@ MINIMAL_FILER_STORAGES = {
     'public': {
         'main': {
             'ENGINE': None,
-            'OPTIONS': {},
         },
         'thumbnails': {
             'ENGINE': None,
-            'OPTIONS': {},
         }
     },
     'private': {
         'main': {
             'ENGINE': None,
-            'OPTIONS': {},
         },
         'thumbnails': {
             'ENGINE': None,
-            'OPTIONS': {},
         },
     },
 }
@@ -165,7 +164,6 @@ if FILER_0_8_COMPATIBILITY_MODE:
             },
             'thumbnails': {
                 'ENGINE': DEFAULT_FILE_STORAGE,
-                'OPTIONS': {},
                 'THUMBNAIL_OPTIONS': {
                     'base_dir': 'filer_public_thumbnails',
                 },
@@ -179,7 +177,6 @@ if FILER_0_8_COMPATIBILITY_MODE:
             },
             'thumbnails': {
                 'ENGINE': DEFAULT_FILE_STORAGE,
-                'OPTIONS': {},
                 'THUMBNAIL_OPTIONS': {
                     'base_dir': 'filer_private_thumbnails',
                 },
@@ -193,17 +190,39 @@ FILER_STORAGES.rec_update(user_filer_storages)
 
 
 def update_storage_settings(user_settings, defaults, s, t):
-    if not user_settings[s][t]['ENGINE']:
-        user_settings[s][t]['ENGINE'] = defaults[s][t]['ENGINE']
-        user_settings[s][t]['OPTIONS'] = defaults[s][t]['OPTIONS']
+    entry = user_settings[s][t]
+    default_entry = defaults[s][t]
+
+    if not entry['ENGINE']:
+        entry['ENGINE'] = default_entry['ENGINE']
+
+    # An explicit empty dictionary also disables inheritance.
+    if 'OPTIONS' in entry:
+        options = entry['OPTIONS']
+    elif (
+        s == 'private'
+        and entry['ENGINE'] == default_entry['ENGINE']
+        and not FILER_0_8_COMPATIBILITY_MODE
+    ):
+        # Preserve Filer's built-in private storage location and URL.
+        options = default_entry['OPTIONS']
+    elif entry['ENGINE'] == DEFAULT_FILE_STORAGE:
+        options = DEFAULT_FILE_STORAGE_OPTIONS
+    else:
+        options = {}
+
+    entry['OPTIONS'] = options.copy()
+
     if t == 'main':
-        if 'UPLOAD_TO' not in user_settings[s][t]:
-            user_settings[s][t]['UPLOAD_TO'] = defaults[s][t]['UPLOAD_TO']
-        if 'UPLOAD_TO_PREFIX' not in user_settings[s][t]:
-            user_settings[s][t]['UPLOAD_TO_PREFIX'] = defaults[s][t]['UPLOAD_TO_PREFIX']
+        if 'UPLOAD_TO' not in entry:
+            entry['UPLOAD_TO'] = default_entry['UPLOAD_TO']
+        if 'UPLOAD_TO_PREFIX' not in entry:
+            entry['UPLOAD_TO_PREFIX'] = default_entry['UPLOAD_TO_PREFIX']
+
     if t == 'thumbnails':
-        if 'THUMBNAIL_OPTIONS' not in user_settings[s][t]:
-            user_settings[s][t]['THUMBNAIL_OPTIONS'] = defaults[s][t]['THUMBNAIL_OPTIONS']
+        if 'THUMBNAIL_OPTIONS' not in entry:
+            entry['THUMBNAIL_OPTIONS'] = default_entry['THUMBNAIL_OPTIONS']
+
     return user_settings
 
 
