@@ -61,6 +61,14 @@ else:
                     cache.set(key, True, timeout=self.file_exists_cache_timeout)
             return result
 
+        def size(self, name):
+            try:
+                result = super().size(name)
+            except FileNotFoundError:
+                cache.delete(f'{self.__class__.__name__}.exists:{name}')
+                raise
+            return result
+
         def url(self, name):
             if self.custom_domain:
                 url = super().url(name)
@@ -68,8 +76,12 @@ else:
                 key = f'{self.__class__.__name__}.url:{name}'
                 url = cache.get(key)
                 if url is None:
-                    if url := super().url(name):
-                        cache.set(key, url, timeout=self.file_exists_cache_timeout)
+                    try:
+                        url = super().url(name)
+                    except FileNotFoundError:
+                        cache.delete(f'{self.__class__.__name__}.exists:{name}')
+                        raise
+                    cache.set(key, url, timeout=self.file_exists_cache_timeout)
             return url
 
 
