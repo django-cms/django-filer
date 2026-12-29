@@ -172,6 +172,7 @@ stroke="#004400"/>
         b'<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">'
         b'<image xlink:href="data:image/png;base64,iVBORw0KGgo="/>'
         b'<image href="data:image/jpeg;base64,/9j/"/>'
+        b'<image href="data:image/jpg;base64,/9j/"/>'
         b'<image href="data:image/gif;base64,R0lGODlh"/>'
         b'<image href="data:image/webp;base64,UklGRg=="/>'
         b'<image href="data:image/svg+xml;base64,PHN2Zz48L3N2Zz4="/>'
@@ -193,6 +194,7 @@ stroke="#004400"/>
         content = file_obj.getvalue()
         self.assertIn(b"data:image/png;base64,iVBORw0KGgo=", content)
         self.assertIn(b"data:image/jpeg;base64,/9j/", content)
+        self.assertIn(b"data:image/jpg;base64,/9j/", content)
         self.assertIn(b"data:image/gif;base64,R0lGODlh", content)
         self.assertIn(b"data:image/webp;base64,UklGRg==", content)
         self.assertNotIn(b"data:image/svg+xml", content)
