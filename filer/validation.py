@@ -2,6 +2,7 @@ import io
 import typing
 
 from django.apps import apps
+from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
 from django.utils.translation import gettext as _
@@ -99,7 +100,10 @@ def sanitize_svg(file_name: str, file: typing.IO, owner: User, mime_type: str) -
 
     content = file.read()
     try:
-        sanitized = filter_svg(content, keep_data_url_mime_types=SVG_KEEP_DATA_URL_MIME_TYPES)
+        if getattr(settings, "FILER_SVG_ALLOW_EMBEDDED_IMAGES", False):
+            sanitized = filter_svg(content, keep_data_url_mime_types=SVG_KEEP_DATA_URL_MIME_TYPES)
+        else:
+            sanitized = filter_svg(content)
     except ValueError:
         sanitized = None
 

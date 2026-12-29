@@ -128,9 +128,23 @@ every upload by default.
 
     The sanitized SVG is not byte-identical to the uploaded file: comments,
     scripts, event handlers, external references and other potentially
-    dangerous constructs are stripped. The visual appearance of the
-    graphic is preserved. Embedded PNG, JPEG, GIF and WebP images
-    (``data:`` URLs) are kept; every other ``data:`` URL is removed.
+    dangerous constructs are stripped. By default the sanitizer also
+    removes all ``data:`` URLs. This can leave an SVG blank if it consists
+    entirely of embedded images.
+
+To preserve embedded PNG, JPEG, GIF and WebP images in SVGs exported by
+tools such as Figma, set ``FILER_SVG_ALLOW_EMBEDDED_IMAGES = True`` in
+``settings.py``. The sanitizer still removes external references and all
+other ``data:`` URLs, including nested SVG and HTML documents.
+
+.. warning::
+
+    Only enable this option if you trust the source of uploaded SVGs.
+    ``FILER_MAX_IMAGE_PIXELS`` checks the SVG's declared dimensions, but a
+    small SVG can contain a decompression bomb that consumes excessive
+    memory when rendered. Embedded images also skip configured image
+    validators such as ``strip_exif``, so private metadata can remain in
+    the uploaded file.
 
 If ``py-svg-hush`` cannot parse the file (for example because it is not a
 valid SVG), the upload is rejected with a ``FileValidationError``.
