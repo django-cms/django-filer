@@ -7,6 +7,7 @@ breaks, files are simply stored unprocessed and with zeroed dimensions. These te
 import pytest
 
 from io import BytesIO
+from tempfile import NamedTemporaryFile
 
 from PIL import ExifTags, Image
 
@@ -117,3 +118,25 @@ def test_broken_payload_is_stored_without_dimensions(ambit, admin_user):
     )
     assert (file_obj.width, file_obj.height) == (0, 0)
     assert ambit.original_storage.exists(file_obj.file_path) is True
+
+
+def test_crop_rejects_non_file_tempfile(ambit, admin_user):
+    file_obj = upload_image(ambit, admin_user, Image.new('RGB', (100, 50)))
+    with pytest.raises(TypeError, match='writable file object'):
+        file_obj.crop(ambit, 'unused-path.png', 50, 50, tempfile=object())
+
+
+def test_crop_rejects_closed_tempfile(ambit, admin_user):
+    file_obj = upload_image(ambit, admin_user, Image.new('RGB', (100, 50)))
+    tempfile = BytesIO()
+    tempfile.close()
+    with pytest.raises(ValueError, match='file descriptor must be writable'):
+        file_obj.crop(ambit, 'unused-path.png', 50, 50, tempfile=tempfile)
+
+
+def test_crop_rejects_readonly_file_descriptor(ambit, admin_user):
+    file_obj = upload_image(ambit, admin_user, Image.new('RGB', (100, 50)))
+    with NamedTemporaryFile() as temp:
+        with open(temp.name, 'rb') as readonly:
+            with pytest.raises(ValueError, match='file descriptor must be writable'):
+                file_obj.crop(ambit, 'unused-path.png', 50, 50, tempfile=readonly)
