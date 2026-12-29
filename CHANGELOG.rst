@@ -2,44 +2,10 @@
 CHANGELOG
 =========
 
-unreleased
-==========
+3.7.0 (2026-12-29)
+==================
 
-* Add ``FILER_SVG_ALLOW_EMBEDDED_IMAGES`` to preserve embedded PNG, JPEG,
-  GIF and WebP images in sanitized SVG uploads (#1667). The default is
-  ``False`` because embedded images bypass pixel limits and image validators.
-
-* fix: Handle folder-name races during creation, copying, and moving. Copies
-  reserve a fresh name instead of merging into a concurrently created folder;
-  failed moves roll back file updates. Enforce unique root names on databases
-  supporting partial unique indexes (see the upgrade notes).
-
-* fix: The resize action overwrites images in place but only checked read
-  permission. With ``FILER_ENABLE_PERMISSIONS`` it now requires edit permission
-  on every image it would overwrite, whether selected directly or contained in a
-  selected folder. Read permission still suffices for folders and non-image
-  files, which the action leaves untouched.
-
-* fix: The admin's folder autocomplete listed the names and paths of all folders
-  to any staff user with the folder view or change permission. With
-  ``FILER_ENABLE_PERMISSIONS`` it now only offers folders the user can read and
-  whose parent folders are all readable, too (reported by Jeongwoong Yoon).
-
-* Compatibility: ``FolderAdmin._list_all_destination_folders`` continues to
-  accept lists as well as querysets. Its private recursive helper now takes
-  ``(request, current_folder, children, folders, allow_self, level)``;
-  ``children`` is a mapping of parent ids to preloaded child folders and replaces
-  the old ``folders_queryset`` argument. Subclass overrides must be updated.
-  The private ``_check_copy_perms``, ``_check_move_perms`` and
-  ``_check_resize_perms`` helpers now also accept an optional ``tree`` preview.
-  ``_list_all_to_copy_or_move`` and ``_list_all_to_resize`` accept optional
-  ``subtrees``. Overrides must forward these arguments to reuse the combined
-  permission checks and preview traversal.
-* fix: Thumbnails picked through the file widget popup showed as broken images when
-  their URL contained a hyphen, e.g. UUID paths on S3 storage. ``file_icon_url`` JS-escaped
-  the URL although it is only used in an HTML ``data-`` attribute, turning ``-`` into
-  ``\u002D`` (#1645).
-* fix: Accessibility of the admin UI.
+* feat: Improve keyboard navigation and screen reader support in the admin.
 
   - Dropdown menus work with the keyboard again: arrow keys, Space and Escape
     raised an error (invalid ``:visible`` selector). Clicking the toggle of an
@@ -70,10 +36,6 @@ unreleased
     document with keyboard zoom, and animations respect
     ``prefers-reduced-motion``.
 
-* fix: The upload button showed failed uploads as ``[object Object]`` instead of
-  the reason.
-* fix: In the file and folder picker popup, the search field covered the folder
-  name and sat far from the buttons: the popup header used a fixed 30/70 split.
 * feat: Detect provenance information of uploaded images (#1636). The IPTC
   digital source type stated in an image's XMP metadata (e.g.,
   ``trainedAlgorithmicMedia`` for images created using generative AI) is stored in
@@ -101,6 +63,77 @@ unreleased
 * feat: ``strip_exif`` preserves uploads containing C2PA Content Credentials
   byte for byte by default, including all other metadata. Set
   ``FILER_STRIP_EXIF_KEEP_C2PA = False`` to sanitize these images too.
+
+* feat: Add ``FILER_SVG_ALLOW_EMBEDDED_IMAGES`` to preserve embedded PNG, JPEG,
+  GIF and WebP images in sanitized SVG uploads (#1667). The default is
+  ``False`` because embedded images bypass pixel limits and image validators.
+
+.. important::
+
+   Review the upgrade instructions in ``docs/upgrading.rst`` before deploying.
+
+   * Filer now inherits ``STORAGES['default']['OPTIONS']`` for matching
+     backends and honors explicit ``OPTIONS`` even when ``ENGINE`` is omitted
+     (#1534). Check where originals and thumbnails will be stored and
+     verify that private files remain private.
+   * On databases supporting partial unique indexes, migration
+     ``0019_unique_root_folder_name`` stops if root folders share a name.
+     Rename conflicting folders before retrying.
+   * If you use a custom image model (``FILER_IMAGE_MODEL``), run
+     ``makemigrations`` for its app to add the new provenance fields from
+     ``BaseImage``.
+
+* perf: Reduce database queries for directory listings, duplicate files,
+  folder permission checks and bulk actions (#1648).
+
+* fix: ``FolderAdmin._list_all_destination_folders`` continues to
+  accept lists as well as querysets. Its private recursive helper now takes
+  ``(request, current_folder, children, folders, allow_self, level)``;
+  ``children`` is a mapping of parent ids to preloaded child folders and replaces
+  the old ``folders_queryset`` argument. Subclass overrides must be updated.
+  The private ``_check_copy_perms``, ``_check_move_perms`` and
+  ``_check_resize_perms`` helpers now also accept an optional ``tree`` preview.
+  ``_list_all_to_copy_or_move`` and ``_list_all_to_resize`` accept optional
+  ``subtrees``. Overrides must forward these arguments to reuse the combined
+  permission checks and preview traversal.
+
+* fix: Enforce folder read permissions in admin listings and navigation.
+  The folder change form now ignores ``parent_id``. When adding a folder,
+  users need permission to add children to the chosen parent (#1662).
+* fix: With folder permissions enabled, a root folder can now have the
+  same name as a subfolder (#1655).
+* fix: Render the copy URL confirmation as plain text to prevent HTML
+  injection.
+* fix: Recalculate file metadata when an upload validator changes the file.
+* fix: Repeated runs of ``import_files`` skip unchanged files in the same
+  folder. ``generate_thumbnails`` now uses the configured ``FILER_IMAGE_MODEL``
+  (#1640).
+
+* fix: Handle folder-name races during creation, copying, and moving. Copies
+  reserve a fresh name if another process creates the destination folder.
+  Failed moves roll back file updates.
+
+* fix: The resize action overwrites images in place but only checked read
+  permission. With ``FILER_ENABLE_PERMISSIONS`` it now requires edit permission
+  on every image it would overwrite, whether selected directly or contained in a
+  selected folder. Read permission still suffices for folders and non-image
+  files, which the action leaves untouched.
+
+* fix: The admin's folder autocomplete listed the names and paths of all folders
+  to any staff user with the folder view or change permission. With
+  ``FILER_ENABLE_PERMISSIONS`` it now only offers folders the user can read and
+  whose parent folders are all readable, too (reported by Jeongwoong Yoon).
+
+* fix: Thumbnails picked through the file widget popup showed as broken images when
+  their URL contained a hyphen, e.g. UUID paths on S3 storage. ``file_icon_url`` JS-escaped
+  the URL although it is only used in an HTML ``data-`` attribute, turning ``-`` into
+  ``\u002D`` (#1645).
+
+* fix: The upload button showed failed uploads as ``[object Object]`` instead of
+  the reason.
+* fix: In the file and folder picker popup, the search field covered the folder
+  name and sat far from the buttons: the popup header used a fixed 30/70 split.
+
 * fix: ``strip_exif`` left a JPEG's XMP, IPTC and C2PA segments in place with
   Pillow < 11 if the image had no EXIF data.
 * fix: ``strip_exif`` reduced animated GIFs and WebPs to their first frame. It now
@@ -109,11 +142,8 @@ unreleased
   whether a WebP is lossless, so it is now read from the file.
 * fix: ``strip_exif`` kept GIF comments and XMP.
 
-.. note::
+* chore: Update translations and add new locales.
 
-   The new fields are added to ``BaseImage``. If you use a custom image model
-   (``FILER_IMAGE_MODEL``), run ``makemigrations`` for its app.
-   
 
 3.6.0 (2026-09-12)
 ==================
