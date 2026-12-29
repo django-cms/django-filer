@@ -250,6 +250,14 @@ compare against, so it is stored with unset dimensions and rendered with a
 generic icon in the admin.
 
 
+``FILER_SVG_ALLOW_EMBEDDED_IMAGES``
+-----------------------------------
+
+Defaults to ``False``. Set to ``True`` to keep embedded PNG, JPEG, GIF and
+WebP ``data:`` URLs when sanitizing SVG uploads. Embedded images bypass
+``FILER_MAX_IMAGE_PIXELS`` and image validators such as ``strip_exif``.
+See :ref:`validation` for the security implications.
+
 ``FILER_ADD_FILE_VALIDATORS``
 -----------------------------
 

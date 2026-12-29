@@ -2,6 +2,7 @@ import io
 import typing
 
 from django.apps import apps
+from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
 from django.utils.translation import gettext as _
@@ -88,12 +89,21 @@ def validate_svg(file_name: str, file: typing.IO, owner: User, mime_type: str) -
         )
 
 
+# Raster formats that may stay embedded in an SVG as ``data:`` URLs (Figma and
+# other design tools export bitmaps this way). py-svg-hush drops every ``data:``
+# URL that is not listed here, so nested SVG and HTML documents stay removed.
+SVG_KEEP_DATA_URL_MIME_TYPES = {"image": ["png", "jpeg", "jpg", "gif", "webp"]}
+
+
 def sanitize_svg(file_name: str, file: typing.IO, owner: User, mime_type: str) -> None:
     from py_svg_hush import filter_svg
 
     content = file.read()
     try:
-        sanitized = filter_svg(content)
+        if getattr(settings, "FILER_SVG_ALLOW_EMBEDDED_IMAGES", False):
+            sanitized = filter_svg(content, keep_data_url_mime_types=SVG_KEEP_DATA_URL_MIME_TYPES)
+        else:
+            sanitized = filter_svg(content)
     except ValueError:
         sanitized = None
 
