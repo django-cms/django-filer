@@ -476,6 +476,12 @@ class TestDeclaredMimeTypeIsNotTrusted(TestCase):
         url = reverse('admin:filer-ajax_upload', kwargs={'folder_id': self.folder.pk})
         return (client or self.client).post(url, {'Filename': name, 'Filedata': upload})
 
+    def test_html_filename_resembling_data_url_is_denied(self):
+        response = self.upload("data:,page.html", b"<p>Example</p>", "text/plain")
+
+        self.assertContains(response, "HTML upload denied by site security policy", status_code=400)
+        self.assertEqual(File.objects.count(), 0)
+
     def test_html_upload_with_unknown_content_type_denied(self):
         for content_type in (
             "image/x-not-a-real-type",
