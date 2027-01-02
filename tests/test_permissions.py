@@ -641,6 +641,36 @@ class AdminReadPermissionsTestCase(TestCase):
                 self.assertFalse(obj.has_edit_permission(request))
                 self.assertFalse(obj.has_read_permission(request))
 
+    def test_former_owner_cannot_reclaim_ownership_with_stale_form(self):
+        self.client.force_login(self.staff)
+        admin_client = self.client_class()
+        admin_client.force_login(self.owner)
+        with SettingsOverride(filer_settings, FILER_ENABLE_PERMISSIONS=True):
+            FolderPermission.objects.create(
+                folder=self.secret_folder, user=self.staff, type=FolderPermission.CHILDREN,
+                can_read=FolderPermission.ALLOW, can_edit=FolderPermission.ALLOW)
+            plain_file = File.objects.create(folder=self.secret_folder, file='private.txt', is_public=False)
+            for obj in (self.secret_folder, plain_file, self.secret_file):
+                with self.subTest(model=obj._meta.label):
+                    obj.owner = self.staff
+                    obj.save(update_fields=['owner'])
+                    url = obj.get_admin_change_url()
+                    form = self.client.get(url).context['adminform'].form
+                    stale_owner = form['owner'].value()
+                    self.assertEqual(stale_owner, self.staff.pk)
+
+                    # The administrator transfers ownership while the editor's form is open.
+                    response = admin_client.post(url, {'name': 'transferred', 'owner': self.owner.pk})
+                    self.assertEqual(response.status_code, 302)
+                    obj.refresh_from_db()
+                    self.assertEqual(obj.owner_id, self.owner.pk)
+
+                    response = self.client.post(url, {'name': 'edited', 'owner': stale_owner})
+                    self.assertEqual(response.status_code, 302)
+                    obj.refresh_from_db()
+                    self.assertEqual(obj.name, 'edited')
+                    self.assertEqual(obj.owner_id, self.owner.pk)
+
     def test_owner_remains_editable_when_permissions_disabled(self):
         self.client.force_login(self.staff)
         with SettingsOverride(filer_settings, FILER_ENABLE_PERMISSIONS=False):
