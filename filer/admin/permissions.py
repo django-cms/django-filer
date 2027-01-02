@@ -3,10 +3,19 @@ from django.contrib import admin
 from django.contrib.auth import get_user_model
 from django.urls import reverse
 
+from .. import settings
 from .tools import has_admin_read_permission
 
 
 class PrimitivePermissionAwareModelAdmin(admin.ModelAdmin):
+    def get_readonly_fields(self, request, obj=None):
+        fields = super().get_readonly_fields(request, obj)
+        # Ownership grants access independently of revocable folder permissions.
+        if (obj is not None and settings.FILER_ENABLE_PERMISSIONS
+                and not request.user.is_superuser and obj.owner_id != request.user.pk):
+            return (*fields, 'owner')
+        return fields
+
     def get_autocomplete_fields(self, request):
         """Remove "owner" from autocomplete_fields if User model has no search_fields"""
 

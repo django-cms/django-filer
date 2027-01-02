@@ -152,8 +152,7 @@ class FolderAdmin(PrimitivePermissionAwareModelAdmin):
         if parent_id and obj is None:
             return AddFolderPopupForm
         else:
-            folder_form = super().get_form(
-                request, obj=None, **kwargs)
+            folder_form = super().get_form(request, obj=obj, **kwargs)
 
             def folder_form_clean(form_obj):
                 cleaned_data = form_obj.cleaned_data

@@ -613,6 +613,60 @@ class AdminReadPermissionsTestCase(TestCase):
         with SettingsOverride(filer_settings, FILER_ENABLE_PERMISSIONS=True):
             self.assertEqual(self.client.post(self._change_url(self.readable_file)).status_code, 403)
 
+    def test_folder_editor_cannot_transfer_ownership(self):
+        self.client.force_login(self.staff)
+        with SettingsOverride(filer_settings, FILER_ENABLE_PERMISSIONS=True):
+            grant = FolderPermission.objects.create(
+                folder=self.secret_folder, user=self.staff, type=FolderPermission.CHILDREN,
+                can_read=FolderPermission.ALLOW, can_edit=FolderPermission.ALLOW)
+            plain_file = File.objects.create(
+                owner=self.owner, folder=self.secret_folder, file='private.txt', is_public=False)
+            objects = (self.secret_folder, plain_file, self.secret_file)
+            for obj in objects:
+                with self.subTest(model=obj._meta.label):
+                    url = obj.get_admin_change_url()
+                    response = self.client.get(url)
+                    self.assertNotIn('owner', response.context['adminform'].form.fields)
+                    response = self.client.post(url, {'name': 'edited', 'owner': self.staff.pk})
+                    self.assertEqual(response.status_code, 302)
+                    obj.refresh_from_db()
+                    self.assertEqual(obj.name, 'edited')
+                    self.assertEqual(obj.owner_id, self.owner.pk)
+
+            grant.delete()
+            cache.clear()
+            request = Mock()
+            request.user = self.staff
+            for obj in objects:
+                self.assertFalse(obj.has_edit_permission(request))
+                self.assertFalse(obj.has_read_permission(request))
+
+    def test_owner_remains_editable_when_permissions_disabled(self):
+        self.client.force_login(self.staff)
+        with SettingsOverride(filer_settings, FILER_ENABLE_PERMISSIONS=False):
+            for obj in (self.secret_folder, self.secret_file):
+                response = self.client.get(obj.get_admin_change_url())
+                self.assertIn('owner', response.context['adminform'].form.fields)
+
+    def _assert_can_transfer_ownership(self, user):
+        self.client.force_login(user)
+        plain_file = File.objects.create(folder=self.secret_folder, file='private.txt', is_public=False)
+        with SettingsOverride(filer_settings, FILER_ENABLE_PERMISSIONS=True):
+            for obj in (self.secret_folder, plain_file, self.secret_file):
+                with self.subTest(model=obj._meta.label):
+                    obj.owner = self.staff
+                    obj.save(update_fields=['owner'])
+                    response = self.client.post(obj.get_admin_change_url(), {'name': 'edited', 'owner': self.owner.pk})
+                    self.assertEqual(response.status_code, 302)
+                    obj.refresh_from_db()
+                    self.assertEqual(obj.owner_id, self.owner.pk)
+
+    def test_current_owner_can_transfer_ownership(self):
+        self._assert_can_transfer_ownership(self.staff)
+
+    def test_superuser_can_transfer_ownership(self):
+        self._assert_can_transfer_ownership(self.owner)
+
     def test_change_view_denied_for_unreadable_folder(self):
         """Global filer.change_image must not grant read access to a file in a
         folder the user has no read permission on."""

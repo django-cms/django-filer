@@ -63,7 +63,7 @@ class FileAdminChangeFrom(forms.ModelForm):
             validate_upload(
                 file_name=cleaned_data["file"].name,
                 file=file.file,
-                owner=cleaned_data.get("owner"),
+                owner=cleaned_data.get("owner") if "owner" in self.fields else self.instance.owner,
                 mime_type=guess_mime_type(file.name),
             )
             file.open("r")
