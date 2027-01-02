@@ -224,6 +224,15 @@ class HandleUploadTests(TestCase):
         request.META.update(headers)
         return request
 
+    def test_raw_upload_uses_filename_extension_for_data_url_like_name(self):
+        request = RequestFactory().post(
+            '/upload/?qqfile=data:,page.html', data=b'example', content_type='text/plain',
+            HTTP_X_REQUESTED_WITH='XMLHttpRequest',
+        )
+        upload, _, _, mime_type = handle_upload(request)
+        self.addCleanup(upload.close)
+        self.assertEqual(mime_type, 'text/html')
+
     def test_missing_content_length(self):
         with self.assertRaises(UploadException):
             handle_upload(self._request())

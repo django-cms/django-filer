@@ -18,6 +18,7 @@ from polymorphic.query import PolymorphicQuerySet
 
 from .. import settings as filer_settings
 from ..fields.multistorage_file import MultiStorageFileField
+from ..utils.files import guess_mime_type
 from . import mixins
 from .foldermodels import Folder
 
@@ -221,7 +222,7 @@ class File(PolymorphicModel, mixins.IconsMixin):
         except Exception:
             self.sha1 = ''
         try:
-            self.mime_type = mimetypes.guess_type(self.file.name)[0] or 'application/octet-stream'
+            self.mime_type = guess_mime_type(self.file.name)
         except Exception:
             # Cannot find new mime-type? Keep existing
             pass

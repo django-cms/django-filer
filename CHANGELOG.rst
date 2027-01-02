@@ -2,6 +2,23 @@
 CHANGELOG
 =========
 
+3.7.1 (2027-01-02)
+==================
+
+* **Security fix** — Editing or replacing an image in the admin now requires
+  ``filer.change_file``, just as editing other files does. With the default
+  ``FILER_ENABLE_PERMISSIONS = False``, staff users without any filer permissions
+  could previously edit or replace images stored in folders.
+* **Security fix** — Fixed a bypass of the HTML upload restriction that could
+  allow stored XSS when uploaded files were served from the same origin as
+  the application. MIME type detection now treats upload names as file paths
+  (reported by MAYASEVEN Netwalker).
+* **Security fix** — With ``FILER_ENABLE_PERMISSIONS = True``, only the current
+  owner or a superuser can now transfer ownership of a folder, file or image
+  in the admin.
+  Editors could previously transfer ownership to retain or grant access
+  after folder permissions were revoked (reported by rds9, @rds9dev).
+
 3.7.0 (2026-12-29)
 ==================
 

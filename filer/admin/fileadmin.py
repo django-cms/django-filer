@@ -1,5 +1,3 @@
-import mimetypes
-
 from django import forms
 from django.contrib.admin.templatetags.admin_urls import admin_urlname
 from django.contrib.admin.utils import unquote
@@ -23,6 +21,7 @@ from easy_thumbnails.options import ThumbnailOptions
 from .. import settings
 from ..models import BaseImage, File, FolderPermission
 from ..settings import DEFERRED_THUMBNAIL_SIZES
+from ..utils.files import guess_mime_type
 from ..utils.loader import load_model
 from .permissions import PrimitivePermissionAwareModelAdmin
 from .tools import AdminContext, admin_url_params_encoded, has_admin_read_permission, popup_status
@@ -58,15 +57,14 @@ class FileAdminChangeFrom(forms.ModelForm):
         from ..validation import validate_upload
         cleaned_data = super().clean()
         if "file" in self.changed_data and cleaned_data["file"]:
-            mime_type = mimetypes.guess_type(cleaned_data["file"].name)[0] or 'application/octet-stream'
             file = cleaned_data["file"]
             file.open("w+")  # Allow for sanitizing upload
             file.seek(0)
             validate_upload(
                 file_name=cleaned_data["file"].name,
                 file=file.file,
-                owner=cleaned_data.get("owner"),
-                mime_type=mime_type,
+                owner=cleaned_data.get("owner") if "owner" in self.fields else self.instance.owner,
+                mime_type=guess_mime_type(file.name),
             )
             file.open("r")
         return self.cleaned_data

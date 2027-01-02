@@ -12,6 +12,16 @@ class UploadException(Exception):
     pass
 
 
+def guess_mime_type(filename):
+    """Treat upload names as file paths, even when they resemble data URLs."""
+    if hasattr(mimetypes, "guess_file_type"):  # Python 3.13+
+        mime_type, _ = mimetypes.guess_file_type(filename)
+    else:
+        # A relative path prefix prevents guess_type from parsing a URL scheme.
+        mime_type, _ = mimetypes.guess_type("./" + filename)
+    return mime_type or "application/octet-stream"
+
+
 def handle_upload(request):
     if not request.method == 'POST':
         raise UploadException("XMLHttpRequest not valid: must be POST")
@@ -30,7 +40,7 @@ def handle_upload(request):
             # This means we shouldn't continue...raise an error.
             raise UploadException("Invalid content length: %r" % content_length)
 
-        mime_type = mimetypes.guess_type(filename)[0] or 'application/octet-stream'
+        mime_type = guess_mime_type(filename)
 
         upload_handlers = request.upload_handlers
         for handler in upload_handlers:
@@ -121,7 +131,7 @@ def handle_request_files_upload(request):
     # FILER_MIME_TYPE_WHITELIST and the FILE_VALIDATORS (e.g. deny_html or
     # sanitize_svg). File names with an unknown extension fall back to
     # "application/octet-stream", which is denied by default.
-    mime_type = mimetypes.guess_type(filename)[0] or 'application/octet-stream'
+    mime_type = guess_mime_type(filename)
     return upload, filename, is_raw, mime_type
 
 
