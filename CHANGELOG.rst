@@ -2,6 +2,14 @@
 CHANGELOG
 =========
 
+3.7.1 (2027-01-01)
+==================
+
+* **Security fix** — Editing or replacing an image in the admin now requires
+  ``filer.change_file``, just as editing other files does. With the default
+  ``FILER_ENABLE_PERMISSIONS = False``, staff users without any filer permissions
+  could previously edit or replace images stored in folders.
+
 3.7.0 (2026-12-29)
 ==================
 

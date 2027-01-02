@@ -292,9 +292,6 @@ class BaseImage(File):
         except Exception:
             return {}
 
-    def has_edit_permission(self, request):
-        return self.has_generic_permission(request, 'edit')
-
     def has_read_permission(self, request):
         return self.has_generic_permission(request, 'read')
 

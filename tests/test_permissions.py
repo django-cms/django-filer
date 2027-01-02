@@ -594,6 +594,25 @@ class AdminReadPermissionsTestCase(TestCase):
 
     # -- change view / has_view_permission ---------------------------------
 
+    def test_image_change_requires_change_file(self):
+        self.staff.user_permissions.clear()
+        self.client.force_login(self.staff)
+        url = self._change_url(self.secret_file)
+        with SettingsOverride(filer_settings, FILER_ENABLE_PERMISSIONS=False):
+            self.assertEqual(self.client.get(url).status_code, 403)
+            self.assertEqual(self.client.post(url).status_code, 403)
+
+            self.staff.user_permissions.add(Permission.objects.get(
+                content_type__app_label='filer', codename='change_file'))
+            response = self.client.get(url)
+            self.assertEqual(response.status_code, 200)
+            self.assertTrue(response.context['has_change_permission'])
+
+    def test_image_change_requires_folder_edit_permission(self):
+        self.client.force_login(self.staff)
+        with SettingsOverride(filer_settings, FILER_ENABLE_PERMISSIONS=True):
+            self.assertEqual(self.client.post(self._change_url(self.readable_file)).status_code, 403)
+
     def test_change_view_denied_for_unreadable_folder(self):
         """Global filer.change_image must not grant read access to a file in a
         folder the user has no read permission on."""
